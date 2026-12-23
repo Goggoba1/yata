@@ -32,6 +32,17 @@ public static class NotchSizes
         _ => 1.0,
     };
 
+    /// <summary>
+    /// Splits a notice's width between its text and its value when both don't fit: the shorter one
+    /// stays whole if it takes up to half, and the other gets the rest.
+    /// </summary>
+    public static (double Text, double Value) ShareWidth(double room, double text, double value)
+    {
+        room = Math.Max(0, room);
+        double fittedValue = Math.Min(value, room - Math.Min(text, room / 2));
+        return (Math.Min(text, room - fittedValue), fittedValue);
+    }
+
     public static string Label(string? size) => Normalize(size) switch
     {
         Small => Strings.Settings_NotchSizeSmall,

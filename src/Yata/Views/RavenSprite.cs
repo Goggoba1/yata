@@ -79,11 +79,8 @@ public sealed class RavenSprite : FrameworkElement
         RenderOptions.SetEdgeMode(this, EdgeMode.Aliased);
     }
 
-    private double SnappedPixel()
-    {
-        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        return Math.Max(1, Math.Round(PixelSize * scale)) / scale;
-    }
+    private double SnappedPixel() =>
+        PixelGrid.Snap(PixelSize, VisualTreeHelper.GetDpi(this).DpiScaleX * PixelGrid.GetScale(this));
 
     protected override Size MeasureOverride(Size availableSize)
     {

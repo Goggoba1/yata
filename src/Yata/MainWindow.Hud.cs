@@ -35,6 +35,8 @@ public partial class MainWindow
     private readonly ConditionalWeakTable<HudMessage, object> _chimed = new();
     // The notice's content plus padding: a long text with a bar needs more than the usual width.
     private double _hudWidth;
+    // The longest a notice's text gets, even with room to spare.
+    private const double HudTextMaxWidth = 320;
 
     // Not while open, hidden (full screen) or busy with the "while you were away" news; nor with the
     // mouse on the bubble, where a notice would widen the notch under the cursor and open it.
@@ -104,11 +106,33 @@ public partial class MainWindow
                 new DoubleAnimation(Math.Clamp(level, 0, 1) * HudBar.Width, TimeSpan.FromMilliseconds(120)));
         }
 
-        _hudWidth = MeasureHud() + 2 * HudPadding;
+        FitHud();
         _hudActive = true;
         _hudTimer.Stop();
         _hudTimer.Start();
         UpdateTargets();
+    }
+
+    /// <summary>
+    /// Sizes the notice, keeping its text and value within the max width setting: what doesn't fit
+    /// ends in an ellipsis instead of being cut off by the notch's edge.
+    /// </summary>
+    private void FitHud()
+    {
+        HudText.MaxWidth = HudTextMaxWidth;
+        HudValue.MaxWidth = double.PositiveInfinity;
+        double full = MeasureHud();
+        double text = HudText.DesiredSize.Width;
+        double value = HudValue.Visibility == Visibility.Collapsed ? 0 : HudValue.DesiredSize.Width;
+
+        double room = Settings.NotchMaxWidth / NotchScale - 2 * HudPadding - (full - text - value);
+        if (text + value > room)
+        {
+            (text, value) = NotchSizes.ShareWidth(room, text, value);
+            HudText.MaxWidth = Math.Max(0, Math.Floor(text - HudText.Margin.Left));
+            HudValue.MaxWidth = Math.Max(0, Math.Floor(value - HudValue.Margin.Left));
+        }
+        _hudWidth = MeasureHud() + 2 * HudPadding;
     }
 
     /// <summary>

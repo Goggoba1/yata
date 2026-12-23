@@ -566,6 +566,8 @@ public partial class MainWindow : Window
 
         ApplyAccent();
         UpdateClock();
+        if (_hudActive)
+            FitHud();
         ApplyNotchSize();
         UpdateTargets(); // The shape caps may have changed.
         PositionWindow();
@@ -881,6 +883,7 @@ public partial class MainWindow : Window
         if (scale == _appliedScale)
             return;
         _appliedScale = scale;
+        PixelGrid.SetScale(Root, scale); // The pixel art snaps to device pixels after this scale.
         Root.LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale);
         UpdateTargets();
     }

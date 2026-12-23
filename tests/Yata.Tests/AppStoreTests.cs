@@ -117,6 +117,15 @@ public sealed class AppStoreTests : IDisposable
         Assert.Equal(1.2, NotchSizes.Scale("LARGE"));
     }
 
+    [Theory]
+    [InlineData(200, 80, 40, 80, 40)]    // Both fit.
+    [InlineData(200, 300, 40, 160, 40)]  // Long text: the value stays whole.
+    [InlineData(200, 60, 300, 60, 140)]  // Long value: the text stays whole.
+    [InlineData(200, 300, 300, 100, 100)]
+    [InlineData(-5, 300, 40, 0, 0)]
+    public void A_notice_shares_its_width(double room, double text, double value, double fittedText, double fittedValue) =>
+        Assert.Equal((fittedText, fittedValue), NotchSizes.ShareWidth(room, text, value));
+
     [Fact]
     public void A_file_from_before_the_schema_version_gets_it_and_nothing_else_changes()
     {
