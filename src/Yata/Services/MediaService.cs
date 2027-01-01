@@ -24,6 +24,9 @@ public sealed record MediaState(
     double PlaybackRate,
     BitmapImage? Thumbnail)
 {
+    /// <summary>False when the player says its position can't be changed.</summary>
+    public bool CanSeek { get; init; } = true;
+
     /// <summary>Position extrapolated from the last timeline update while playing.</summary>
     public TimeSpan CurrentPosition
     {
@@ -69,10 +72,13 @@ public sealed class MediaService
     private string _artist = "";
     private BitmapImage? _thumbnail;
     private bool _isPlaying;
-    private double _playbackRate = 1;
-    private TimeSpan _position;
-    private TimeSpan _duration;
-    private DateTimeOffset _positionUpdatedAt = DateTimeOffset.Now;
+    private bool _canSeek = true;
+    private readonly PlaybackClock _clock = new();
+    // Where the player's timeline starts; seeking is in its terms.
+    private TimeSpan _start;
+    // A play/pause just clicked: ignore contrary reports until the player has had time to react.
+    private (bool Playing, DateTime Until)? _expected;
+    private static readonly TimeSpan OptimisticFor = TimeSpan.FromSeconds(3);
 
     public MediaState? Current { get; private set; }
 
@@ -302,7 +308,39 @@ public sealed class MediaService
         }
     }
 
-    public Task TogglePlayPauseAsync() => Run(s => s.TryTogglePlayPauseAsync());
+    /// <summary>Flips the button and the local clock at once; remote players answer late.</summary>
+    public async Task TogglePlayPauseAsync()
+    {
+        var session = _session;
+        if (session == null)
+            return;
+        bool playing = !_isPlaying;
+        _expected = (playing, DateTime.UtcNow + OptimisticFor);
+        _isPlaying = playing;
+        _clock.SetPlaying(playing);
+        Publish();
+
+        bool accepted = false;
+        try
+        {
+            accepted = await session.TryTogglePlayPauseAsync();
+        }
+        catch (Exception)
+        {
+            // The player may have closed in the meantime.
+        }
+        if (accepted)
+            await Task.Delay(OptimisticFor);
+        if (_session == null)
+            return;
+        // Refused, or the time is up: show whatever the player really says.
+        if (!accepted || _expected is { Until: var until } && DateTime.UtcNow >= until.AddMilliseconds(-100))
+        {
+            _expected = null;
+            ReadPlaybackInfo();
+            Publish();
+        }
+    }
 
     public Task NextAsync() => Run(s => s.TrySkipNextAsync());
 
@@ -310,11 +348,13 @@ public sealed class MediaService
 
     public Task SeekAsync(TimeSpan position)
     {
+        if (!_canSeek)
+            return Task.CompletedTask;
         // Optimistic update so the progress bar doesn't jump back while the player catches up.
-        _position = position;
-        _positionUpdatedAt = DateTimeOffset.Now;
+        _clock.Seek(position);
+        position = _clock.Position;
         Publish();
-        return Run(s => s.TryChangePlaybackPositionAsync(position.Ticks));
+        return Run(s => s.TryChangePlaybackPositionAsync((_start + position).Ticks));
     }
 
     private async Task Run(Func<GlobalSystemMediaTransportControlsSession, IAsyncOperation<bool>> action)
@@ -348,6 +388,11 @@ public sealed class MediaService
         _propertiesVersion++;
         _title = _artist = "";
         _thumbnail = null;
+        _clock.Reset();
+        _start = TimeSpan.Zero;
+        _expected = null;
+        _isPlaying = false;
+        _canSeek = true;
 
         if (_session == null)
         {
@@ -381,8 +426,15 @@ public sealed class MediaService
             if (version != _propertiesVersion)
                 return;
 
-            _title = properties.Title ?? "";
-            _artist = properties.Artist ?? "";
+            string title = properties.Title ?? "";
+            string artist = properties.Artist ?? "";
+            if (_title.Length > 0 && (title != _title || artist != _artist))
+            {
+                _clock.NewTrack();
+                ReadTimeline();
+            }
+            _title = title;
+            _artist = artist;
             _thumbnail = thumbnail;
             Publish();
 
@@ -424,15 +476,17 @@ public sealed class MediaService
             return; // Same, caught a moment later: Windows answers with nothing instead of an error.
         bool isPlaying = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 
-        // Freeze the extrapolated position on pause; many players don't send a timeline update.
-        if (_isPlaying && !isPlaying)
+        _canSeek = info.Controls.IsPlaybackPositionEnabled;
+        _clock.Rate = info.PlaybackRate ?? 1.0;
+        if (_expected is { } expected)
         {
-            _position = Snapshot().CurrentPosition;
-            _positionUpdatedAt = DateTimeOffset.Now;
+            if (isPlaying != expected.Playing && DateTime.UtcNow < expected.Until)
+                return;
+            _expected = null;
         }
 
         _isPlaying = isPlaying;
-        _playbackRate = info.PlaybackRate ?? 1.0;
+        _clock.SetPlaying(isPlaying); // Also freezes the position: many players send no timeline on pause.
     }
 
     private void ReadTimeline()
@@ -449,9 +503,10 @@ public sealed class MediaService
         {
             return; // Same: a session that just closed.
         }
-        _position = timeline.Position - timeline.StartTime;
-        _duration = timeline.EndTime - timeline.StartTime;
-        _positionUpdatedAt = timeline.LastUpdatedTime;
+        _start = timeline.StartTime;
+        var duration = timeline.EndTime - timeline.StartTime;
+        _clock.Duration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
+        _clock.Report(timeline.Position - timeline.StartTime, timeline.LastUpdatedTime, DateTimeOffset.Now);
     }
 
     /// <summary>
@@ -463,18 +518,18 @@ public sealed class MediaService
         _title = title;
         _artist = artist;
         _isPlaying = true;
-        _playbackRate = 1;
-        _position = position;
-        _duration = duration;
+        _clock.Reset();
+        _clock.Duration = duration;
+        _clock.SetPlaying(true);
+        _clock.Seek(position);
         _thumbnail = cover;
-        _positionUpdatedAt = DateTimeOffset.Now;
         Current = Snapshot();
         Changed?.Invoke();
     }
 
     private MediaState Snapshot() => new(
         _title, _artist, _session?.SourceAppUserModelId ?? "", _isPlaying,
-        _position, _duration, _positionUpdatedAt, _playbackRate, _thumbnail);
+        _clock.Position, _clock.Duration, DateTimeOffset.Now, _clock.Rate, _thumbnail) { CanSeek = _canSeek };
 
     private void Publish()
     {

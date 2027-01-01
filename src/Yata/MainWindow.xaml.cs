@@ -158,6 +158,7 @@ public partial class MainWindow : Window
         Resources["AccentBrush"] = _accent;
         InitializeComponent();
         StartupTimings.Mark("InitializeComponent");
+        ShowHoverLock();
 
         _media = new MediaService(Dispatcher);
         _media.Changed += OnMediaChanged;
@@ -630,7 +631,30 @@ public partial class MainWindow : Window
             return;
         }
         SetPeeking(true);
+        if (Settings.HoverLock && !_expanded)
+        {
+            _hoverTimer.Stop();
+            return;
+        }
         ScheduleExpanded(true, Settings.HoverDelayMs);
+    }
+
+    private void OnHoverLockClick(object sender, RoutedEventArgs e)
+    {
+        Settings.HoverLock = HoverLockButton.IsChecked == true;
+        _store.SaveSoon();
+        ShowHoverLock();
+    }
+
+    // Dim when off, white on the selection fill when on.
+    private void ShowHoverLock()
+    {
+        HoverLockButton.IsChecked = Settings.HoverLock;
+        HoverLockButton.SetResourceReference(ForegroundProperty, Settings.HoverLock ? "TextPrimary" : "TextSecondary");
+        if (Settings.HoverLock)
+            HoverLockButton.SetResourceReference(BackgroundProperty, "SelectedFill");
+        else
+            HoverLockButton.ClearValue(BackgroundProperty);
     }
 
     /// <summary>Instant feedback that the notch noticed the mouse, while the hover delay runs.</summary>
