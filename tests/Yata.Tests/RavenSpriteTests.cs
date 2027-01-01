@@ -1,3 +1,4 @@
+using Yata.Services;
 using Yata.Views;
 
 namespace Yata.Tests;
@@ -50,6 +51,20 @@ public class RavenSpriteTests
         {
             Assert.True(RavenSprite.HasFrame(step.Frame));
             Assert.InRange(step.Ms, 50, 3000);
+        }
+    }
+
+    [Fact]
+    public void Pixels_are_whole_at_every_display_scale_and_notch_size()
+    {
+        foreach (double display in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        foreach (string size in NotchSizes.All)
+        foreach (double pixel in new[] { 1, 1.5, 2 })
+        {
+            double scale = display * NotchSizes.Scale(size);
+            double onScreen = PixelGrid.Snap(pixel, scale) * scale;
+            Assert.Equal(Math.Round(onScreen), onScreen, 9);
+            Assert.True(onScreen >= 1);
         }
     }
 
