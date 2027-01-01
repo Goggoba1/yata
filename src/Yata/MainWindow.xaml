@@ -252,7 +252,11 @@
                                          Content="&#xE9D5;" ToolTip="{x:Static y:Strings.Tab_Tasks}" Checked="OnTabChecked"/>
                             <RadioButton x:Name="TabShelf" Style="{StaticResource TabButton}" GroupName="Pages"
                                          Content="&#xE7B8;" ToolTip="{x:Static y:Strings.Tab_Shelf}" Checked="OnTabChecked"/>
-                            <Button Style="{StaticResource IconButton}" Width="28" Height="26" FontSize="13" Margin="6,0,0,0"
+                            <!-- Game mode: hovering no longer opens the notch, a click does -->
+                            <ToggleButton x:Name="HoverLockButton" Style="{StaticResource IconButton}" Width="28" Height="26"
+                                          FontSize="13" Margin="6,0,0,0" Content="&#xE7FC;"
+                                          ToolTip="Game mode: open on click only" Click="OnHoverLockClick"/>
+                            <Button Style="{StaticResource IconButton}" Width="28" Height="26" FontSize="13"
                                     Foreground="{DynamicResource TextSecondary}" Content="&#xE713;" ToolTip="{x:Static y:Strings.Tab_Settings}"
                                     Click="OnSettingsClick"/>
                         </StackPanel>
@@ -397,6 +401,15 @@
                             </StackPanel>
                         </Canvas>
                     </Grid>
+
+                    <!-- Lyrics sync correction, remembered per song. Outside LyricsPanel, whose mask fades its edges -->
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Margin="0,0,16,6" Visibility="{Binding Visibility, ElementName=LyricsPanel}">
+                        <Button Style="{StaticResource IconButton}" FontFamily="{StaticResource DisplayFont}" FontSize="10"
+                                Width="30" Height="22" Content="-0.5s" ToolTip="Lyrics 0.5 s later" Click="OnLyricsLater"/>
+                        <Button Style="{StaticResource IconButton}" FontFamily="{StaticResource DisplayFont}" FontSize="10"
+                                Width="30" Height="22" Content="+0.5s" ToolTip="Lyrics 0.5 s sooner" Click="OnLyricsSooner"/>
+                    </StackPanel>
 
                     <StackPanel x:Name="IdlePanel" Grid.RowSpan="3" HorizontalAlignment="Center" VerticalAlignment="Center"
                                 Margin="0,0,0,16">

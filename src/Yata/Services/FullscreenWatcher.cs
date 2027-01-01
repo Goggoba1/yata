@@ -7,7 +7,7 @@ namespace Yata.Services;
 
 /// <summary>
 /// Polls once per second for a full-screen app on the notch's monitor, and keeps the
-/// notch above other topmost windows while nothing is full screen.
+/// notch above other topmost windows.
 /// </summary>
 public sealed class FullscreenWatcher : IDisposable
 {
@@ -37,8 +37,8 @@ public sealed class FullscreenWatcher : IDisposable
             Changed?.Invoke(fullscreen);
         }
 
-        if (!fullscreen)
-            NativeMethods.KeepTopmost(_ownWindow);
+        // Over full-screen windows too: borderless games raise themselves above the notch.
+        NativeMethods.KeepTopmost(_ownWindow);
     }
 
     /// <summary>

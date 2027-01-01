@@ -81,6 +81,12 @@ public partial class MainWindow
         string? track = _state == null ? null : $"{_state.SourceApp}\n{_state.Artist}\n{_state.Title}";
         if (track != _lyricsTrack)
         {
+            // A drag started on the old track must not seek the new one.
+            if (_seeking)
+            {
+                _seeking = false;
+                ProgressTrack.ReleaseMouseCapture();
+            }
             _lyricsTrack = track;
             LoadLyrics(_state);
         }

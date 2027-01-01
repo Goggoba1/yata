@@ -85,7 +85,7 @@ public sealed class SettingsData
     // General
     /// <summary>"en" or "pt-BR" (see Lang); null follows the Windows language.</summary>
     public string? Language { get; set; }
-    public bool HideInFullscreen { get; set; } = true;
+    public bool HideInFullscreen { get; set; }
     /// <summary>Screen captures, recordings and screen sharing see through the notch (you still see it).</summary>
     public bool HideFromCapture { get; set; } = true;
     public int HoverDelayMs { get; set; } = 140;
@@ -93,6 +93,8 @@ public sealed class SettingsData
     public bool CalmMotion { get; set; }
     /// <summary>The notch opens without waiting for the mouse to settle, and closes sooner.</summary>
     public bool ResponsiveHover { get; set; }
+    /// <summary>Game mode: the mouse resting on the notch doesn't open it; a click does.</summary>
+    public bool HoverLock { get; set; }
     /// <summary>"small", "medium" or "large"; scales the whole notch (see NotchSizes).</summary>
     public string NotchSize { get; set; } = NotchSizes.Medium;
     /// <summary>The widest the notch gets, open or closed, in px on screen. The default is no cap.</summary>

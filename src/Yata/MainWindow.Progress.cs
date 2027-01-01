@@ -42,6 +42,7 @@ public partial class MainWindow
         }
 
         ProgressRow.Visibility = Visibility.Visible;
+        ProgressThumb.Visibility = _state.CanSeek ? Visibility.Visible : Visibility.Hidden;
         var position = _state.CurrentPosition;
         SetProgress(position.TotalSeconds / _state.Duration.TotalSeconds, position, _state.Duration);
     }
@@ -57,7 +58,7 @@ public partial class MainWindow
 
     private void OnTrackMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_state == null || _state.Duration <= TimeSpan.Zero)
+        if (_state == null || !_state.CanSeek || _state.Duration <= TimeSpan.Zero)
             return;
 
         _seeking = true;
@@ -77,7 +78,7 @@ public partial class MainWindow
         if (!_seeking || _state == null)
             return;
 
-        var target = TimeSpan.FromTicks((long)(_state.Duration.Ticks * _seekFraction));
+        var target = SeekMath.Target(_seekFraction, _state.Duration);
         _seeking = false;
         ProgressTrack.ReleaseMouseCapture();
         _ = _media.SeekAsync(target);
@@ -103,8 +104,8 @@ public partial class MainWindow
         if (_state == null)
             return;
 
-        _seekFraction = Math.Clamp(x / Math.Max(ProgressTrack.ActualWidth, 1), 0, 1);
-        SetProgress(_seekFraction, TimeSpan.FromTicks((long)(_state.Duration.Ticks * _seekFraction)), _state.Duration);
+        _seekFraction = SeekMath.Fraction(x, ProgressTrack.ActualWidth);
+        SetProgress(_seekFraction, SeekMath.Target(_seekFraction, _state.Duration), _state.Duration);
     }
 
     private static string FormatTime(TimeSpan time) =>

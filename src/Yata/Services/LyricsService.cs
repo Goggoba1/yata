@@ -14,7 +14,17 @@ using Yata.Helpers;
 
 namespace Yata.Services;
 
-public sealed record LyricLine(TimeSpan Time, string Text);
+/// <summary>A word of an enhanced LRC line; <paramref name="Text"/> keeps its trailing space.</summary>
+public sealed record LyricWord(TimeSpan Time, string Text);
+
+public sealed record LyricLine(TimeSpan Time, string Text)
+{
+    /// <summary>Word timings ("&lt;00:12.50&gt; word"); null for a line timed only as a whole.</summary>
+    public IReadOnlyList<LyricWord>? Words { get; init; }
+
+    /// <summary>How many words have started at <paramref name="position"/>.</summary>
+    public int WordsSungAt(TimeSpan position) => Words?.Count(w => w.Time <= position) ?? 0;
+}
 
 public sealed class Lyrics
 {
@@ -49,6 +59,18 @@ public sealed class Lyrics
         return next < Lines.Count ? Lines[next].Time - position : null;
     }
 
+    /// <summary>Time until the next word or line starts; null when nothing else will.</summary>
+    public TimeSpan? UntilNextChange(TimeSpan position)
+    {
+        var next = UntilNextLine(position);
+        int index = IndexAt(position);
+        if (index >= 0 && Lines[index].Words is { } words)
+            foreach (var word in words)
+                if (word.Time > position && (next == null || word.Time - position < next))
+                    next = word.Time - position;
+        return next;
+    }
+
     public static Lyrics? Parse(string lrc)
     {
         var lines = new List<LyricLine>();
@@ -59,18 +81,64 @@ public sealed class Lyrics
                 continue;
 
             string text = raw[(stamps[^1].Index + stamps[^1].Length)..].Trim();
+            // Word times are written for the first stamp; a repeated line shifts them along.
+            var first = TimeOf(stamps[0]);
+            var words = ParseWords(text, first);
+            if (words != null)
+                text = string.Concat(words.Select(w => w.Text)).Trim();
+            else
+                text = WordStamp.Replace(text, "").Trim();
+
             foreach (Match stamp in stamps)
             {
-                double seconds = int.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture) * 60 +
-                                 double.Parse(stamp.Groups[2].Value, CultureInfo.InvariantCulture);
-                lines.Add(new LyricLine(TimeSpan.FromSeconds(seconds), text));
+                var time = TimeOf(stamp);
+                var shifted = words?.Select(w => w with { Time = w.Time + (time - first) }).ToList();
+                lines.Add(new LyricLine(time, text) { Words = shifted });
             }
         }
 
         return lines.Count == 0 ? null : new Lyrics(lines.OrderBy(l => l.Time).ToList());
     }
 
+    private static TimeSpan TimeOf(Match stamp) => TimeSpan.FromSeconds(
+        double.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture) * 60 +
+        double.Parse(stamp.Groups[2].Value, CultureInfo.InvariantCulture));
+
+    /// <summary>The words of "&lt;t&gt; one &lt;t&gt; two &lt;end&gt;"; null without any word stamp.</summary>
+    private static List<LyricWord>? ParseWords(string text, TimeSpan lineTime)
+    {
+        var stamps = WordStamp.Matches(text);
+        if (stamps.Count == 0)
+            return null;
+
+        var words = new List<LyricWord>();
+        var time = lineTime;
+        int from = 0;
+        void Take(int to)
+        {
+            string word = text[from..to].TrimStart();
+            if (word.Length == 0)
+                return;
+            // "<t> word <t> next" and "<t>word <t>next" both end up with one space between words.
+            if (char.IsWhiteSpace(word[^1]))
+                word = word.TrimEnd() + " ";
+            words.Add(new LyricWord(time, word));
+        }
+
+        foreach (Match stamp in stamps)
+        {
+            Take(stamp.Index);
+            var at = TimeOf(stamp);
+            if (at > time)
+                time = at; // Never backwards, whatever the file says.
+            from = stamp.Index + stamp.Length;
+        }
+        Take(text.Length);
+        return words.Count == 0 ? null : words;
+    }
+
     private static readonly Regex TimeStamp = new(@"\[(\d+):(\d+(?:\.\d+)?)\]", RegexOptions.Compiled);
+    private static readonly Regex WordStamp = new(@"<(\d+):(\d+(?:\.\d+)?)>", RegexOptions.Compiled);
 }
 
 /// <summary>
@@ -100,6 +168,10 @@ public sealed class LyricsService
         if (title.Length == 0)
             return null;
 
+        // A file the user dropped in wins over anything cached or online.
+        if (UserFile(artist, title) is { } own && Lyrics.Parse(own) is { } lyrics)
+            return lyrics;
+
         string cacheFile = Path.Combine(_cacheDir, CacheKey(artist, title) + ".lrc");
         if (TryReadCache(cacheFile, out var cached))
             return cached.Length == 0 ? null : Lyrics.Parse(cached);
@@ -112,6 +184,60 @@ public sealed class LyricsService
         if (lrc != null || !failed)
             WriteCache(cacheFile, lrc ?? "");
         return lrc == null ? null : Lyrics.Parse(lrc);
+    }
+
+    /// <summary>The text of "Artist - Title.lrc" in the lyrics folder, if there is one.</summary>
+    private string? UserFile(string artist, string title)
+    {
+        if (artist.Length == 0)
+            return null;
+        string name = string.Concat($"{artist} - {title}.lrc".Split(Path.GetInvalidFileNameChars()));
+        try
+        {
+            string file = Path.Combine(_cacheDir, name);
+            return File.Exists(file) ? File.ReadAllText(file) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The user's sync correction for this song; positive shows the lyrics sooner.</summary>
+    public TimeSpan OffsetFor(MediaState media)
+    {
+        try
+        {
+            string file = OffsetFile(media);
+            return File.Exists(file) && int.TryParse(File.ReadAllText(file), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out int ms)
+                ? TimeSpan.FromMilliseconds(ms)
+                : TimeSpan.Zero;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return TimeSpan.Zero;
+        }
+    }
+
+    public void SaveOffset(MediaState media, TimeSpan offset)
+    {
+        try
+        {
+            Directory.CreateDirectory(_cacheDir);
+            File.WriteAllText(OffsetFile(media),
+                ((int)offset.TotalMilliseconds).ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn("lyrics", "Could not save the lyrics offset", ex);
+        }
+    }
+
+    private string OffsetFile(MediaState media)
+    {
+        var (artist, title, _) = TrackQuery.From(media);
+        return Path.Combine(_cacheDir, CacheKey(artist, title) + ".offset");
     }
 
     /// <summary>
@@ -230,6 +356,7 @@ public sealed class LyricsService
         try
         {
             foreach (var old in new DirectoryInfo(_cacheDir).GetFiles("*.lrc")
+                         .Where(f => !f.Name.Contains(" - ", StringComparison.Ordinal)) // The user's own files.
                          .OrderByDescending(f => f.LastWriteTimeUtc)
                          .Skip(keep))
                 old.Delete();
